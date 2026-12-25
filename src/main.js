@@ -1,4 +1,6 @@
 import { marked } from 'marked';
+import { zipSync, strToU8 } from 'fflate';
+import { diffWordsWithSpace } from 'diff';
 import { files, kv } from './store.js';
 import { ConflictError, StorageError } from './errors.js';
 import { Dropbox, authUrl, finishAuth, hasToken, logout, redirectUri } from './dropbox.js';
@@ -22,6 +24,7 @@ const stripExt = n => n.replace(/\.[^.]+$/, '');
 const extOf = n => (n.match(/\.[^.]+$/) || ['.md'])[0];
 const sanitize = s => s.replace(/[\\/:*?"<>|#%]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
 const isNarrow = () => innerWidth < 1000;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 const words = s => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
 const fold = s => { let o = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; const f = c.normalize('NFD')[0].toLowerCase(); o += f.length === 1 ? f : c; } return o; };
 const fmtDate = ms => {
@@ -54,7 +57,7 @@ const ICON = {
 // ───────────────────────── estado
 const DEFAULTS = {
   mode: null, appKey: '', root: '/Escritura', theme: 'auto', font: 'serif', size: 19, measure: 36, lh: 1.65,
-  libw: 240, listw: 310, lang: 'es', focus: false, typewriter: false, split: false, linkScroll: false, autohide: true, sort: 'manual', layout: 'all', group: null, sep: 'blank',
+  libw: 240, listw: 310, lang: 'es', autoBackup: true, focus: false, typewriter: false, split: false, linkScroll: false, autohide: true, sort: 'manual', layout: 'all', group: null, sep: 'blank',
 };
 const S = {
   settings: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('folio.settings') || '{}') },
@@ -158,17 +161,35 @@ function setStatus(kind, detail = '') {
   }[kind] || '';
   const el = $('#sync'); el.textContent = txt; el.dataset.kind = kind; el.title = detail;
 }
-function toast(msg, ms = 3800) {
+function toast(msg, ms = 3800, onClick) {
   document.querySelectorAll('.toast').forEach(x => x.remove());
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  if (onClick) { t.classList.add('action'); t.onclick = () => { t.remove(); onClick(); }; }
   document.body.append(t); requestAnimationFrame(() => t.classList.add('show'));
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, ms);
 }
 function handleError(e, ctx = '') {
   console.error(ctx, e);
+  log('error', (ctx ? ctx + ': ' : '') + (e.message || e));
   if (e.auth) { setStatus('error', 'Reconecta Dropbox'); toast(e.message, 6000); return; }
   setStatus(navigator.onLine ? 'error' : 'offline', e.message);
   if (ctx) toast(`${ctx}: ${e.message}`, 6000);
+}
+
+// ───────────────────────── registro de sincronización
+const LOG = (() => { try { return JSON.parse(localStorage.getItem('folio.log') || '[]'); } catch { return []; } })();
+const saveLog = debounce(() => { try { localStorage.setItem('folio.log', JSON.stringify(LOG)); } catch {} }, 1000);
+function log(kind, msg) { LOG.push({ t: Date.now(), kind, msg }); if (LOG.length > 300) LOG.splice(0, LOG.length - 300); saveLog(); }
+function showLog() {
+  const rows = [...LOG].reverse().map(l => `<tr class="lg-${l.kind}"><td>${new Date(l.t).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td><td>${esc(l.msg)}</td></tr>`).join('');
+  const m = modal(`<h3>Registro de sincronización</h3><div class="logbox"><table class="log">${rows || '<tr><td>Vacío</td></tr>'}</table></div>
+    <div class="btns"><button data-clear class="danger">Borrar</button><span class="sp"></span><button data-copy>Copiar</button><button data-x class="primary" autofocus>Cerrar</button></div>`, { cls: 'wide' });
+  m.querySelector('[data-x]').onclick = () => m.close();
+  m.querySelector('[data-clear]').onclick = () => { LOG.length = 0; saveLog(); m.close(); };
+  m.querySelector('[data-copy]').onclick = async () => {
+    const txt = LOG.map(l => `${new Date(l.t).toISOString()} [${l.kind}] ${l.msg}`).join('\n');
+    try { await navigator.clipboard.writeText(txt); toast('Registro copiado.'); } catch { toast('No se pudo copiar.'); }
+  };
 }
 
 // ───────────────────────── sincronización
@@ -179,16 +200,19 @@ async function pool(items, n, fn) {
 const conflictPath = p => `${dirName(p)}/${stripExt(baseName(p))} (conflicto ${stamp()})${extOf(p)}`;
 
 async function sync() {
-  if (S.syncing || !S.backend) return;
+  if (!S.backend) return;
+  if (S.syncing) { S.resync = true; return; }
   if (!navigator.onLine) { setStatus('offline'); return; }
   S.syncing = true; setStatus('sync');
+  const t0 = Date.now(); let nDown = 0, nDel = 0;
   try {
     persistLocal.flush();
     let entries;
     try { entries = await S.backend.list(S.root); }
     catch (e) { if (e instanceof StorageError && e.notFound && S.root) { await S.backend.mkdir(S.root); entries = []; } else throw e; }
     const rl = rootLower();
-    const isHidden = l => l.slice(rl.length).split('/').some(seg => seg.startsWith('.'));
+    S.cursor = entries.cursor || null;
+    const isHidden = l => l.slice(rl.length).split('/').some((seg, i) => seg.startsWith('.') || (i === 1 && (seg === '_backups' || seg === '_export')));
     S.folderEntries = entries.filter(e => e.type === 'folder' && !isHidden(e.lower));
     await kv.set('folders', S.folderEntries);
     const remote = new Map(entries.filter(e => e.type === 'file' && TEXT_EXT.test(e.lower) && !isHidden(e.lower)).map(e => [e.lower, e]));
@@ -215,18 +239,25 @@ async function sync() {
       const r = await S.backend.read(e.path);
       const rec = { key: e.lower, path: e.path, rev: e.rev, text: r.text, modified: Date.parse(e.modified) || Date.now(), dirty: false };
       S.cache.set(rec.key, rec); await saveRec(rec);
-      paneReplace(rec.key, rec.text);
+      paneReplace(rec.key, rec.text); nDown++;
     });
     for (const [k, loc] of [...S.cache]) {
       if (remote.has(k)) continue;
-      if (loc.rev && !loc.dirty) { S.cache.delete(k); await files.del(k); forgetKey(k); }
+      if (loc.rev && !loc.dirty) { S.cache.delete(k); await files.del(k); forgetKey(k); nDel++; log('info', `Borrada en remoto: ${baseName(loc.path)}`); }
       else if (loc.rev && loc.dirty) { loc.rev = null; } // borrado en remoto pero editado aquí → se vuelve a crear
     }
+    const nUp = [...S.cache.values()].filter(r => r.dirty).length;
     await pushAll();
     if (S.metaDirty) saveMetaRemote();
     setStatus('ok');
-  } catch (e) { handleError(e); }
-  finally { S.syncing = false; render(); }
+    log('info', `Sincronizado en ${Date.now() - t0} ms · ${remote.size} hojas · ↓${nDown} ↑${nUp}${nDel ? ` · ✕${nDel}` : ''}`);
+    maybeAutoBackup(entries);
+    startLongpoll();
+  } catch (e) { handleError(e, 'Sincronización'); }
+  finally {
+    S.syncing = false; render();
+    if (S.resync) { S.resync = false; setTimeout(sync, 300); }
+  }
 }
 
 // Conflicto: la versión local se guarda como copia y la remota pasa a ser la oficial.
@@ -238,7 +269,8 @@ async function keepBoth(loc, remoteEntry) {
   Object.assign(loc, { path: remoteEntry.path, rev: remoteEntry.rev || r.rev, dirty: false, modified: Date.parse(remoteEntry.modified) || Date.now() });
   touch(loc, r.text); loc.dirty = false; await saveRec(loc);
   paneReplace(loc.key, loc.text);
-  toast(`Conflicto en «${baseName(loc.path)}»: tu versión se guardó como «${baseName(copy.path)}».`, 8000);
+  log('warn', `Conflicto en ${baseName(loc.path)} → copia ${baseName(copy.path)}`);
+  toast(`Conflicto en «${baseName(loc.path)}»: tu versión se guardó como copia. Toca aquí para comparar.`, 10000, () => compareConflict(copy));
 }
 
 async function push(key) {
@@ -251,6 +283,7 @@ async function push(key) {
     const m = await S.backend.write(rec.path, text, rec.rev);
     const cur = S.cache.get(key);
     if (cur) { cur.rev = m.rev; if (cur.text === text) cur.dirty = false; await saveRec(cur); }
+    log('info', `Subida: ${baseName(rec.path)}`);
     setStatus('ok');
   } catch (e) {
     if (e instanceof ConflictError) {
@@ -409,7 +442,7 @@ function renderList() {
     return `<li class="sheet${r.key === S.current ? ' active' : ''}${side >= 0 ? ' open side' + side : ''}" data-key="${esc(r.key)}">
       <div class="t">${esc(titleOf(r))}</div>
       <div class="x">${esc(excerptOf(r))}</div>
-      <div class="m">${showPath ? `<span class="pth">${esc(baseName(dirName(r.path)))}</span> · ` : ''}${wc(r).toLocaleString('es-ES')} pal. · ${fmtDate(r.modified)}${r.dirty ? ' <span class="dot" title="Pendiente de sincronizar">●</span>' : ''}${ring(p)}
+      <div class="m">${showPath ? `<span class="pth">${esc(baseName(dirName(r.path)))}</span> · ` : ''}${wc(r).toLocaleString('es-ES')} pal. · ${fmtDate(r.modified)}${r.dirty ? ' <span class="dot" title="Pendiente de sincronizar">●</span>' : ''}${isConflict(r) ? ' <span class="cflag">conflicto</span>' : ''}${ring(p)}
       <button class="more" data-act="sheet-menu" aria-label="Opciones">${ICON.more}</button></div></li>`;
   }).join('') : `<li class="none">Sin hojas. Pulsa ✎ para crear una.</li>`;
   $('#sort').value = S.settings.sort;
@@ -547,15 +580,100 @@ async function renameSheet(rec) {
   if (!n) return;
   await moveSheet(rec, `${dirName(rec.path)}/${sanitize(n)}${extOf(rec.path)}`);
 }
+async function removeSheet(rec) {
+  if (rec.rev) { if (!requireOnline()) return false; await S.backend.remove(rec.path); }
+  S.cache.delete(rec.key); await files.del(rec.key); forgetKey(rec.key);
+  delete S.meta.goals[rec.key]; persistMeta();
+  log('info', `Eliminada: ${baseName(rec.path)}`);
+  render(); return true;
+}
 async function deleteSheet(rec) {
   if (!await confirmDlg(`¿Eliminar «${esc(titleOf(rec))}»?<br><small>En Dropbox se puede recuperar durante 30 días (o 180, según el plan).</small>`)) return;
-  try {
-    if (rec.rev) { if (!requireOnline()) return; await S.backend.remove(rec.path); }
-    S.cache.delete(rec.key); await files.del(rec.key); forgetKey(rec.key);
-    delete S.meta.goals[rec.key]; persistMeta();
-    render();
-  } catch (e) { handleError(e, 'No se pudo eliminar'); }
+  try { await removeSheet(rec); } catch (e) { handleError(e, 'No se pudo eliminar'); }
 }
+
+// ───────────────────────── conflictos: comparar y resolver
+const CONFLICT_RE = / \(conflicto [^)]*\)(?=\.[^.]+$)/i;
+const isConflict = rec => CONFLICT_RE.test(baseName(rec.path));
+function compareConflict(copy) {
+  copy = S.cache.get(copy.key) || copy;
+  const orig = S.cache.get(dirName(copy.key) + '/' + baseName(copy.key).replace(CONFLICT_RE, ''));
+  if (!orig) { toast('No encuentro la hoja original de esta copia.'); return; }
+  const parts = diffWordsWithSpace(orig.text, copy.text);
+  const html = parts.map(p => p.added ? `<ins>${esc(p.value)}</ins>` : p.removed ? `<del>${esc(p.value)}</del>` : esc(p.value)).join('');
+  const nA = parts.filter(p => p.added).length, nR = parts.filter(p => p.removed).length;
+  const m = modal(`<h3>Comparar «${esc(titleOf(orig))}»</h3>
+    <p class="hint"><del>Tachado</del>: solo en la versión actual (la del otro dispositivo) · <ins>Subrayado</ins>: solo en tu copia · ${nR + nA} diferencias</p>
+    <div class="diff">${html}</div>
+    <div class="btns"><button data-keep>Mantener ambas</button><span class="sp"></span><button data-theirs>Usar la versión actual</button><button data-mine class="primary">Usar mi copia</button></div>`, { cls: 'wide' });
+  m.querySelector('[data-keep]').onclick = () => m.close();
+  m.querySelector('[data-theirs]').onclick = async () => { m.close(); try { await removeSheet(copy); toast('Copia descartada.'); } catch (e) { handleError(e, 'Conflicto'); } };
+  m.querySelector('[data-mine]').onclick = async () => {
+    m.close();
+    try {
+      touch(orig, copy.text); await saveRec(orig); paneReplace(orig.key, orig.text); pushSoon();
+      await removeSheet(copy); log('info', `Conflicto resuelto con la copia: ${baseName(orig.path)}`); toast('Se aplicó tu copia a la hoja original.');
+    } catch (e) { handleError(e, 'Conflicto'); }
+  };
+}
+
+// ───────────────────────── copia de seguridad (.zip)
+function buildZip() {
+  const files = {};
+  for (const r of S.cache.values()) files[r.path.slice(S.root.length).replace(/^\//, '')] = [strToU8(r.text), { mtime: new Date(r.modified) }];
+  files['.folio.json'] = strToU8(JSON.stringify(S.meta, null, 1));
+  return zipSync(files, { level: 6 });
+}
+const backupName = () => `Folio ${stamp().replace(/(\d\d)(\d\d)$/, '$1$2')}.zip`;
+async function backupNow(dest) {
+  if (!S.cache.size) { toast('No hay hojas que copiar.'); return; }
+  const zip = buildZip(), name = backupName();
+  if (dest === 'download') { log('info', `Copia descargada: ${name}`); return deliver(name, new Blob([zip], { type: 'application/zip' })); }
+  if (!requireOnline() || S.backend?.kind !== 'dropbox') { toast('La copia en Dropbox necesita conexión y modo Dropbox.'); return; }
+  try {
+    const m = await S.backend.write(`${S.root}/_Backups/${name}`, zip, null, { overwrite: true });
+    localStorage.setItem('folio.lastBackup', Date.now());
+    log('info', `Copia en Dropbox: ${m.path} (${(zip.length / 1024).toFixed(0)} KB)`);
+    toast(`Copia guardada en ${m.path}`);
+  } catch (e) { handleError(e, 'Copia de seguridad'); }
+}
+// Copia diaria automática en <raíz>/_Backups; se conservan las 14 más recientes.
+async function maybeAutoBackup(entries) {
+  if (!S.settings.autoBackup || S.backend?.kind !== 'dropbox' || !S.cache.size) return;
+  if (Date.now() - (+localStorage.getItem('folio.lastBackup') || 0) < 864e5) return;
+  try {
+    const zip = buildZip(), name = backupName();
+    await S.backend.write(`${S.root}/_Backups/${name}`, zip, null, { overwrite: true });
+    localStorage.setItem('folio.lastBackup', Date.now());
+    log('info', `Copia automática: ${name} (${(zip.length / 1024).toFixed(0)} KB)`);
+    const bl = (rootLower() + '/_backups/');
+    const old = entries.filter(e => e.type === 'file' && e.lower.startsWith(bl) && e.lower.endsWith('.zip')).sort((a, b) => b.lower.localeCompare(a.lower)).slice(13);
+    for (const e of old) { await S.backend.remove(e.path); log('info', `Copia antigua eliminada: ${baseName(e.path)}`); }
+  } catch (e) { log('warn', 'Copia automática fallida: ' + e.message); }
+}
+
+// ───────────────────────── cambios remotos casi instantáneos (longpoll de Dropbox)
+let lpCtl = null;
+async function startLongpoll() {
+  if (lpCtl || S.backend?.kind !== 'dropbox' || !S.cursor) return;
+  const ctl = lpCtl = new AbortController();
+  log('info', 'Escuchando cambios remotos');
+  try {
+    let fails = 0;
+    while (!ctl.signal.aborted && navigator.onLine && document.visibilityState === 'visible') {
+      let r;
+      try { r = await S.backend.longpoll(S.cursor, 120, ctl.signal); fails = 0; }
+      catch (e) {
+        if (ctl.signal.aborted) break;
+        if (++fails >= 3) { log('warn', 'Longpoll desactivado tras 3 fallos: ' + e.message); break; }
+        log('warn', 'Longpoll: ' + e.message); await sleep(15000); continue;
+      }
+      if (r.changes) { log('info', 'Cambio remoto detectado'); await sync(); }
+      if (r.backoff) await sleep(r.backoff * 1000);
+    }
+  } finally { if (lpCtl === ctl) lpCtl = null; }
+}
+function stopLongpoll() { lpCtl?.abort(); lpCtl = null; }
 function reorder(rec, delta) {
   const dir = dirName(rec.key), node = S.folders.get(dir); if (!node) return;
   if (S.settings.sort !== 'manual') { S.settings.sort = 'manual'; saveSettings(); }
@@ -804,7 +922,11 @@ function settingsDialog(first = false) {
         ${standalone ? '<p class="hint">En modo app (pantalla de inicio) Dropbox abre una hoja aparte: inicia sesión, copia el código que muestra y pulsa «Pegar código».</p>' : ''}
       </div>
     </fieldset>
-    ${first ? '' : `<fieldset><legend>Editor</legend>
+    ${first ? '' : `<fieldset><legend>Datos</legend>
+      <label class="chk"><input type="checkbox" name="autoBackup" ${st.autoBackup ? 'checked' : ''}> Copia diaria automática en ${esc(st.root || '/')}/_Backups (se guardan 14)</label>
+      <div class="row"><button type="button" data-backup="download">Descargar copia .zip</button><button type="button" data-backup="dropbox">Copiar ahora en Dropbox</button><button type="button" data-log>Registro de sincronización</button></div>
+    </fieldset>
+    <fieldset><legend>Editor</legend>
       <label>Tema<select name="theme"><option value="auto">Automático</option><option value="light">Claro</option><option value="sepia">Sepia</option><option value="dark">Oscuro</option></select></label>
       <label>Tipografía<select name="font"><option value="serif">Serif (New York)</option><option value="sans">Sans (SF Pro)</option><option value="mono">Mono (SF Mono)</option><option value="duo">iA Writer Duo (si está instalada)</option></select></label>
       <label>Tamaño <output>${st.size}</output><input name="size" type="range" min="14" max="28" step="1" value="${st.size}"></label>
@@ -826,6 +948,8 @@ function settingsDialog(first = false) {
   };
   if (hasToken() && S.backend?.kind === 'dropbox') S.backend.account().then(a => { const w = m.querySelector('.who'); if (w) w.textContent = ' · ' + a.email; }).catch(() => {});
   m.querySelector('[data-x]')?.addEventListener('click', () => m.close());
+  m.querySelectorAll('[data-backup]').forEach(b => b.onclick = () => backupNow(b.dataset.backup));
+  m.querySelector('[data-log]')?.addEventListener('click', () => { m.close(); showLog(); });
   const commonSave = () => { st.root = normRoot(f.root.value) || ''; st.appKey = f.appKey.value.trim(); };
   m.querySelector('[data-connect]').onclick = async () => {
     commonSave(); if (!st.appKey) { toast('Introduce primero la App key.'); return; }
@@ -843,6 +967,7 @@ function settingsDialog(first = false) {
     e.preventDefault(); commonSave();
     st.mode = f.mode.value;
     if (f.lang) st.lang = f.lang.value;
+    if (f.autoBackup) st.autoBackup = f.autoBackup.checked;
     if (f.autohide) st.autohide = f.autohide.checked;
     saveSettings(); applySettings(); m.close();
     if (st.mode === 'dropbox' && !hasToken()) { toast('Pulsa «Conectar con Dropbox».'); settingsDialog(first); return; }
@@ -915,6 +1040,7 @@ function bindEvents() {
     if (act === 'sheet-menu' && key != null) {
       const rec = S.cache.get(key);
       menu(actEl, [
+        ...(isConflict(rec) ? [{ label: 'Comparar con el original…', run: () => compareConflict(rec) }, '-'] : []),
         { label: 'Subir', run: () => reorder(rec, -1) }, { label: 'Bajar', run: () => reorder(rec, 1) },
         { label: 'Al principio', run: () => reorder(rec, 'top') }, { label: 'Al final', run: () => reorder(rec, 'bottom') },
         '-',
@@ -1018,13 +1144,13 @@ function bindEvents() {
   vv?.addEventListener('resize', fitVV); addEventListener('resize', fitVV); fitVV();
 
   addEventListener('online', () => sync());
-  addEventListener('offline', () => setStatus('offline'));
+  addEventListener('offline', () => { setStatus('offline'); stopLongpoll(); log('warn', 'Sin conexión'); });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { persistLocal.flush(); pushAll(); }
+    if (document.visibilityState === 'hidden') { persistLocal.flush(); pushAll(); stopLongpoll(); }
     else sync();
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySettings);
-  setInterval(() => { if (document.visibilityState === 'visible' && !S.cache.get(S.current)?.dirty) sync(); }, 90_000);
+  setInterval(() => { if (!lpCtl && document.visibilityState === 'visible' && !S.cache.get(S.current)?.dirty) sync(); }, 90_000);
 }
 function toggle(k) { S.settings[k] = !S.settings[k]; saveSettings(); applySettings(); toast(`${k === 'focus' ? 'Modo foco' : 'Máquina de escribir'}: ${S.settings[k] ? 'sí' : 'no'}`, 1500); }
 function togglePreview() {

@@ -195,3 +195,15 @@ body.split .sheet.open:not(.active){background:var(--inactive)}
   #app,.modal-wrap,.toast,.menu{display:none!important}
   #print{display:block;color:#111}
 }
+
+/* entrega 1 */
+.toast.action{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.diff{white-space:pre-wrap;font-family:var(--ed-font);font-size:16px;line-height:1.6;max-height:58vh;overflow:auto;padding:12px 14px;background:var(--bg);border:1px solid var(--border);border-radius:8px}
+.diff ins{background:rgba(63,143,79,.18);text-decoration:underline;text-decoration-color:var(--ok)}
+.diff del{background:rgba(192,57,43,.14);color:var(--muted)}
+.cflag{color:#fff;background:var(--danger);border-radius:4px;padding:0 5px;font-size:10.5px;font-weight:600}
+.logbox{max-height:60vh;overflow:auto;border:1px solid var(--border);border-radius:8px}
+.log{width:100%;border-collapse:collapse;font-size:12.5px}
+.log td{padding:5px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+.log td:first-child{white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.lg-warn td+td{color:var(--accent)} .lg-error td+td{color:var(--danger)}

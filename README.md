@@ -49,11 +49,17 @@ Si eliges el modo *Solo este dispositivo*, puedes probar la app sin Dropbox (con
 
 - **Ancho de los paneles**: arrastra el borde derecho de la biblioteca o de la lista (180–420 px y 220–520 px). Con doble toque vuelve al ancho por defecto, y con el borde seleccionado las flechas ← → lo cambian de 16 en 16 px. El ancho se recuerda.
 
+## Datos y seguridad
+- **Copia automática diaria**: al sincronizar, si han pasado más de 24 h desde la última copia, se guarda un `.zip` con todas las hojas y `.folio.json` en `<raíz>/_Backups/` y se conservan las 14 más recientes. En Ajustes → Datos puedes además *Descargar copia .zip* o *Copiar ahora en Dropbox*.
+- **Cambios remotos casi al instante**: la app usa el aviso de cambios de Dropbox (`list_folder/longpoll`), así que lo que escribas en otro dispositivo llega en pocos segundos mientras Folio está abierta. Si el aviso falla, se vuelve a la consulta cada 90 s.
+- **Conflictos**: tu versión queda como copia «(conflicto …)», marcada en rojo en la lista. Con *Comparar con el original…* (menú ⋯ de la hoja o tocando el aviso) ves las diferencias palabra a palabra y eliges *Usar mi copia*, *Usar la versión actual* o *Mantener ambas*.
+- **Registro de sincronización**: Ajustes → Datos → *Registro*. Guarda las últimas 300 entradas y se puede copiar para diagnosticar fallos.
+
 ## Modelo de datos
 - Las **hojas** son `*.md|*.markdown|*.txt` bajo la raíz. El título que se muestra es la primera línea, y el nombre del archivo es independiente (menú ⋯ → *Renombrar archivo* propone el título).
 - Los **grupos** son carpetas. Se ignoran los archivos y carpetas que empiezan por `.`.
 - `<raíz>/.folio.json` guarda el orden manual y los objetivos, y se sincroniza entre dispositivos (si dos dispositivos lo editan, gana el último que escribe).
-- Las exportaciones con la opción Dropbox se guardan en `<raíz>/_Export/`.
+- Las exportaciones con la opción Dropbox se guardan en `<raíz>/_Export/`. Las carpetas `_Export` y `_Backups` no se muestran en la biblioteca.
 
 ## Sincronización y conflictos
 - Cada pulsación se guarda en IndexedDB a los 0,4 s y se sube a Dropbox a los 2,5 s de inactividad. También se sube al pasar la app a segundo plano.

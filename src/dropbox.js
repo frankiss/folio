@@ -106,7 +106,9 @@ export class Dropbox {
       res = await this.rpc('/files/list_folder/continue', { cursor: res.cursor });
       out.push(...res.entries);
     }
-    return out.filter(e => e['.tag'] !== 'deleted').map(Dropbox.norm);
+    const list = out.filter(e => e['.tag'] !== 'deleted').map(Dropbox.norm);
+    list.cursor = res.cursor;
+    return list;
   }
   async read(path) {
     const r = await this.req(CONTENT + '/files/download', { method: 'POST', headers: { 'Dropbox-API-Arg': arg({ path }) } });
@@ -124,7 +126,7 @@ export class Dropbox {
           'Content-Type': 'application/octet-stream',
           'Dropbox-API-Arg': arg({ path, mode, autorename: !!opts.autorename, mute: true, strict_conflict: !!rev && !opts.overwrite }),
         },
-        body: new TextEncoder().encode(text),
+        body: typeof text === 'string' ? new TextEncoder().encode(text) : text,
       });
       const m = await r.json();
       return { rev: m.rev, path: m.path_display, lower: m.path_lower, modified: m.server_modified };
@@ -139,6 +141,14 @@ export class Dropbox {
     return Dropbox.norm(r.metadata['.tag'] ? r.metadata : { '.tag': 'file', ...r.metadata });
   }
   async remove(path) { return this.rpc('/files/delete_v2', { path }); }
+  // Notificación de cambios (sin token: la API de longpoll no lo admite)
+  async longpoll(cursor, timeout, signal) {
+    const r = await fetch('https://notify.dropboxapi.com/2/files/list_folder/longpoll', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cursor, timeout }), signal,
+    });
+    if (!r.ok) throw new StorageError(r.status, await r.text());
+    return r.json();
+  }
   async revisions(path) {
     const r = await this.rpc('/files/list_revisions', { path, mode: 'path', limit: 50 });
     return r.entries.map(e => ({ rev: e.rev, modified: e.server_modified, size: e.size }));
