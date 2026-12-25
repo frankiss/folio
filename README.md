@@ -47,6 +47,8 @@ Si eliges el modo *Solo este dispositivo*, puedes probar la app sin Dropbox (con
 - **Barra que se oculta**: al escribir, la barra del editor desaparece. Vuelve al mover el puntero, al tocar la franja superior o al tocar fuera del texto. Se puede desactivar en Ajustes.
 - **Pantalla dividida**: muestra dos hojas a la vez. Al tocar un lado, ese lado queda activo, y la hoja que elijas en la lista se abre allí. El botón de cadena enlaza el desplazamiento de los dos lados (en proporción). Si abres la misma hoja en los dos lados, cada edición aparece en ambos. La pantalla dividida y las hojas abiertas se recuerdan al volver a abrir la app.
 
+- **Ancho de los paneles**: arrastra el borde derecho de la biblioteca o de la lista (180–420 px y 220–520 px). Con doble toque vuelve al ancho por defecto, y con el borde seleccionado las flechas ← → lo cambian de 16 en 16 px. El ancho se recuerda.
+
 ## Modelo de datos
 - Las **hojas** son `*.md|*.markdown|*.txt` bajo la raíz. El título que se muestra es la primera línea, y el nombre del archivo es independiente (menú ⋯ → *Renombrar archivo* propone el título).
 - Los **grupos** son carpetas. Se ignoran los archivos y carpetas que empiezan por `.`.

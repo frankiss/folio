@@ -54,7 +54,7 @@ const ICON = {
 // ───────────────────────── estado
 const DEFAULTS = {
   mode: null, appKey: '', root: '/Escritura', theme: 'auto', font: 'serif', size: 19, measure: 36, lh: 1.65,
-  lang: 'es', focus: false, typewriter: false, split: false, linkScroll: false, autohide: true, sort: 'manual', layout: 'all', group: null, sep: 'blank',
+  libw: 240, listw: 310, lang: 'es', focus: false, typewriter: false, split: false, linkScroll: false, autohide: true, sort: 'manual', layout: 'all', group: null, sep: 'blank',
 };
 const S = {
   settings: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('folio.settings') || '{}') },
@@ -438,6 +438,8 @@ function applySettings() {
   r.style.setProperty('--ed-size', st.size + 'px');
   r.style.setProperty('--ed-measure', st.measure + 'em');
   r.style.setProperty('--ed-lh', st.lh);
+  r.style.setProperty('--libw', st.libw + 'px');
+  r.style.setProperty('--listw', st.listw + 'px');
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(r).getPropertyValue('--pane').trim() || '#f6f4ef';
   document.body.dataset.layout = st.layout;
   document.body.classList.toggle('focus', !!st.focus);
@@ -985,6 +987,27 @@ function bindEvents() {
     if (e.pointerType === 'mouse' && document.body.classList.contains('writing') && Math.abs(e.movementX) + Math.abs(e.movementY) > 6) document.body.classList.remove('writing');
   });
   document.addEventListener('pointerdown', e => { if (!e.target.closest('.cm-content')) document.body.classList.remove('writing'); });
+  // ancho ajustable de los paneles laterales (arrastre, flechas, doble toque = restablecer)
+  const LIM = { libw: [180, 420, 240], listw: [220, 520, 310] };
+  const setW = (k, v) => { const [mn, mx] = LIM[k]; S.settings[k] = Math.round(Math.max(mn, Math.min(mx, v))); document.documentElement.style.setProperty('--' + k, S.settings[k] + 'px'); };
+  document.querySelectorAll('.resizer').forEach(h => {
+    const k = h.dataset.resize, pane = h.parentElement;
+    let lastTap = 0;
+    h.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (Date.now() - lastTap < 350) { setW(k, LIM[k][2]); saveSettings(); lastTap = 0; return; }
+      lastTap = Date.now();
+      h.setPointerCapture(e.pointerId); h.classList.add('on'); document.body.classList.add('resizing');
+      const left = pane.getBoundingClientRect().left;
+      const move = ev => setW(k, ev.clientX - left);
+      const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); h.classList.remove('on'); document.body.classList.remove('resizing'); saveSettings(); };
+      h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+    });
+    h.addEventListener('keydown', e => {
+      const d = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
+      if (d) { e.preventDefault(); setW(k, S.settings[k] + d); saveSettings(); }
+    });
+  });
   const vv = window.visualViewport;
   const fitVV = () => document.documentElement.style.setProperty('--vh', (vv ? vv.height : innerHeight) + 'px');
   vv?.addEventListener('resize', fitVV); addEventListener('resize', fitVV); fitVV();
