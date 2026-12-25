@@ -991,18 +991,23 @@ function bindEvents() {
   const LIM = { libw: [180, 420, 240], listw: [220, 520, 310] };
   const setW = (k, v) => { const [mn, mx] = LIM[k]; S.settings[k] = Math.round(Math.max(mn, Math.min(mx, v))); document.documentElement.style.setProperty('--' + k, S.settings[k] + 'px'); };
   document.querySelectorAll('.resizer').forEach(h => {
-    const k = h.dataset.resize, pane = h.parentElement;
-    let lastTap = 0;
+    const k = h.dataset.resize;
+    let lastTap = 0, drag = null;
+    const end = () => { if (!drag) return; drag = null; h.classList.remove('on'); document.body.classList.remove('resizing'); saveSettings(); };
     h.addEventListener('pointerdown', e => {
       e.preventDefault(); e.stopPropagation();
       if (Date.now() - lastTap < 350) { setW(k, LIM[k][2]); saveSettings(); lastTap = 0; return; }
       lastTap = Date.now();
-      h.setPointerCapture(e.pointerId); h.classList.add('on'); document.body.classList.add('resizing');
-      const left = pane.getBoundingClientRect().left;
-      const move = ev => setW(k, ev.clientX - left);
-      const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); h.classList.remove('on'); document.body.classList.remove('resizing'); saveSettings(); };
-      h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+      try { h.setPointerCapture(e.pointerId); } catch {}
+      drag = { x: e.clientX, w: S.settings[k] };
+      h.classList.add('on'); document.body.classList.add('resizing');
     });
+    h.addEventListener('pointermove', e => { if (drag) setW(k, drag.w + e.clientX - drag.x); });
+    h.addEventListener('pointerup', end);
+    h.addEventListener('lostpointercapture', end);
+    // iOS: impedir que Safari interprete el gesto como desplazamiento o zoom (cancelaría el arrastre)
+    h.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+    h.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
     h.addEventListener('keydown', e => {
       const d = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
       if (d) { e.preventDefault(); setW(k, S.settings[k] + d); saveSettings(); }

@@ -27,10 +27,14 @@ body[data-layout=editor] #app{grid-template-columns:0 0 1fr}
 #lib{background:var(--pane2)} #sheets{background:var(--pane)}
 body[data-layout=list] #lib, body[data-layout=editor] #lib, body[data-layout=editor] #sheets{visibility:hidden;border:0}
 #scrim{display:none}
-.resizer{position:absolute;top:0;bottom:0;right:-5px;width:11px;z-index:6;cursor:col-resize;touch-action:none}
-.resizer::after{content:"";position:absolute;top:0;bottom:0;left:5px;width:1px;background:transparent;transition:background .15s}
-.resizer:hover::after,.resizer:focus-visible::after,body.resizing .resizer.on::after{background:var(--accent);width:2px}
+/* asas de redimensionado: fuera de los paneles (sin recorte), zona táctil de 28 px */
+.resizer{position:fixed;top:0;bottom:0;width:28px;margin-left:-14px;z-index:25;cursor:col-resize;touch-action:none;display:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.resizer::after{content:"";position:absolute;top:0;bottom:0;left:13px;width:2px;background:transparent;transition:background .15s}
+.resizer:hover::after,.resizer:focus-visible::after,.resizer.on::after{background:var(--accent)}
 .resizer:focus{outline:none}
+body[data-layout=all] .resizer[data-resize=libw]{display:block;left:calc(env(safe-area-inset-left) + var(--libw))}
+body[data-layout=all] .resizer[data-resize=listw]{display:block;left:calc(env(safe-area-inset-left) + var(--libw) + var(--listw))}
+body[data-layout=list] .resizer[data-resize=listw]{display:block;left:calc(env(safe-area-inset-left) + var(--listw))}
 body.resizing{cursor:col-resize;user-select:none;-webkit-user-select:none}
 body.resizing #app{transition:none}
 
