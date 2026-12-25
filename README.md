@@ -42,12 +42,23 @@ Si eliges el modo *Solo este dispositivo*, puedes probar la app sin Dropbox (con
 | ⌘S | Sincronizar ahora |
 | ⌘\\ (o ⇧⌘D) | Pantalla dividida (en vertical: un lado arriba y otro abajo) |
 | ⇧⌘L | Alternar tema claro/oscuro |
+| ⇧⌘J | Entrada de diario de hoy (la crea o la abre y añade la hora) |
+| ⇧⌘K | Comentario `%% … %%` (sobre la selección o vacío) |
+| ⇧⌘O | Ir a un título de la hoja |
 
 ## Interfaz
 - **Barra que se oculta**: al escribir, la barra del editor desaparece. Vuelve al mover el puntero, al tocar la franja superior o al tocar fuera del texto. Se puede desactivar en Ajustes.
 - **Pantalla dividida**: muestra dos hojas a la vez. Al tocar un lado, ese lado queda activo, y la hoja que elijas en la lista se abre allí. El botón de cadena enlaza el desplazamiento de los dos lados (en proporción). Si abres la misma hoja en los dos lados, cada edición aparece en ambos. La pantalla dividida y las hojas abiertas se recuerdan al volver a abrir la app.
 
 - **Ancho de los paneles**: arrastra el borde derecho de la biblioteca o de la lista (180–420 px y 220–520 px). Con doble toque vuelve al ancho por defecto, y con el borde seleccionado las flechas ← → lo cambian de 16 en 16 px. El ancho se recuerda.
+
+## Escritura
+- **Diario**: grupo fijo arriba en la biblioteca (carpeta `<raíz>/Diario`, configurable). Hay una entrada por día, `AAAA-MM-DD.md`, que empieza con el título `# AAAA-MM-DD HH:MM`. Si la abres otra vez ese mismo día, se añade un subtítulo `## HH:MM` al final. Las entradas se ordenan de la más reciente a la más antigua.
+- **Comentarios**: el texto entre `%%` y `%%` aparece resaltado y no cuenta como palabras ni sale en la vista previa ni en las exportaciones. La sintaxis es compatible con Obsidian.
+- **Objetivo diario**: se fija en Ajustes → Editor. Un anillo en la barra muestra las palabras de hoy, y en Estadísticas hay un gráfico de 14 días y la racha. Se cuenta el saldo neto de palabras escritas en este dispositivo; dividir, unir o restaurar versiones no cuenta.
+- **Navegador de títulos**: el botón de lista o ⇧⌘O muestra los `#` de la hoja y salta al que elijas.
+- **Tipografía automática** (se puede desactivar): las comillas `"` se convierten en « » (es), „ “ (de) o “ ” (en) según el idioma configurado, `--` en —, `...` en … y el apóstrofo tras una letra en ’. No se aplica en código, tablas ni en `---` al inicio de línea.
+- **Unir y dividir hojas**: *Dividir hoja en el cursor* (menú ⋯ del editor) crea una hoja nueva con el resto del texto, justo después de la actual. *Unir con la siguiente* añade el texto de la hoja siguiente a esta y elimina la siguiente (recuperable en Dropbox).
 
 ## Datos y seguridad
 - **Copia automática diaria**: al sincronizar, si han pasado más de 24 h desde la última copia, se guarda un `.zip` con todas las hojas y `.folio.json` en `<raíz>/_Backups/` y se conservan las 14 más recientes. En Ajustes → Datos puedes además *Descargar copia .zip* o *Copiar ahora en Dropbox*.

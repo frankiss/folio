@@ -25,7 +25,8 @@ const extOf = n => (n.match(/\.[^.]+$/) || ['.md'])[0];
 const sanitize = s => s.replace(/[\\/:*?"<>|#%]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
 const isNarrow = () => innerWidth < 1000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const words = s => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
+const stripC = s => s.replace(/%%[\s\S]*?%%/g, '');
+const words = s => (stripC(s).match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu) || []).length;
 const fold = s => { let o = ''; for (let i = 0; i < s.length; i++) { const c = s[i]; const f = c.normalize('NFD')[0].toLowerCase(); o += f.length === 1 ? f : c; } return o; };
 const fmtDate = ms => {
   const d = new Date(ms), now = new Date();
@@ -50,6 +51,7 @@ const ICON = {
   focus: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'),
   typewriter: svg('<path d="M4 12h16"/><path d="M8 8h8M8 16h8" opacity=".45"/><path d="M12 9v6"/>'),
   eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  list: svg('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="2.6"/>'),
   moon: svg('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>'),
   more: '<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
 };
@@ -57,7 +59,7 @@ const ICON = {
 // ───────────────────────── estado
 const DEFAULTS = {
   mode: null, appKey: '', root: '/Escritura', theme: 'auto', font: 'serif', size: 19, measure: 36, lh: 1.65,
-  libw: 240, listw: 310, lang: 'es', autoBackup: true, focus: false, typewriter: false, split: false, linkScroll: false, autohide: true, sort: 'manual', layout: 'all', group: null, sep: 'blank',
+  libw: 240, listw: 310, lang: 'es', autoBackup: true, diary: 'Diario', dailyGoal: 0, smart: true, focus: false, typewriter: false, split: false, linkScroll: false, autohide: true, sort: 'manual', layout: 'all', group: null, sep: 'blank',
 };
 const S = {
   settings: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('folio.settings') || '{}') },
@@ -108,6 +110,7 @@ function buildTree() {
   };
   for (const f of [...S.folderEntries].sort((a, b) => a.lower.length - b.lower.length)) ensure(f.lower, f.path);
   for (const rec of S.cache.values()) ensure(dirName(rec.key), dirName(rec.path)).files.push(rec);
+  ensure(diaryLower(), diaryPath());
   const byName = (a, b) => a.name.localeCompare(b.name, 'es', { numeric: true });
   for (const n of map.values()) n.children.sort(byName);
   S.folders = map; S.tree = map.get(rl);
@@ -129,11 +132,14 @@ function orderedFiles(node, sort = S.settings.sort) {
     return byName(a, b);
   });
 }
+const diaryPath = () => `${S.root}/${S.settings.diary || 'Diario'}`;
+const diaryLower = () => diaryPath().toLowerCase();
 function currentNode() { return S.folders.get(S.settings.group) || S.tree; }
 function sheetsForGroup() {
   const g = S.settings.group;
   if (g === '*all') return [...S.cache.values()].sort((a, b) => b.modified - a.modified);
   if (g === '*recent') return [...S.cache.values()].filter(r => r.modified > Date.now() - 7 * 864e5).sort((a, b) => b.modified - a.modified);
+  if (g === diaryLower()) return [...(S.folders.get(g)?.files || [])].sort((a, b) => b.key.localeCompare(a.key));
   return orderedFiles(currentNode());
 }
 
@@ -174,6 +180,25 @@ function handleError(e, ctx = '') {
   if (e.auth) { setStatus('error', 'Reconecta Dropbox'); toast(e.message, 6000); return; }
   setStatus(navigator.onLine ? 'error' : 'offline', e.message);
   if (ctx) toast(`${ctx}: ${e.message}`, 6000);
+}
+
+// ───────────────────────── historial de escritura (por dispositivo)
+const HIST = (() => { try { return JSON.parse(localStorage.getItem('folio.hist') || '{}'); } catch { return {}; } })();
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const saveHist = debounce(() => { try { localStorage.setItem('folio.hist', JSON.stringify(HIST)); } catch {} }, 1500);
+function addHist(delta) { if (!delta) return; const k = dayKey(); HIST[k] = (HIST[k] || 0) + delta; saveHist(); renderToday(); }
+function streak() {
+  const goal = S.settings.dailyGoal || 1; let n = 0; const d = new Date();
+  if ((HIST[dayKey(d)] || 0) < goal) d.setDate(d.getDate() - 1); // hoy aún cuenta si se cumple
+  while ((HIST[dayKey(d)] || 0) >= goal) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function renderToday() {
+  const el = $('#today'); if (!el) return;
+  const v = Math.max(0, HIST[dayKey()] || 0), g = S.settings.dailyGoal;
+  el.hidden = !g && !v;
+  el.innerHTML = g ? `${ring(Math.min(1, v / g))}<span>${v.toLocaleString('es-ES')}/${g.toLocaleString('es-ES')}</span>` : `<span>hoy ${v.toLocaleString('es-ES')}</span>`;
+  el.title = g ? `Objetivo diario: ${v} de ${g} palabras · racha ${streak()} días` : `Palabras escritas hoy en este dispositivo`;
 }
 
 // ───────────────────────── registro de sincronización
@@ -307,7 +332,9 @@ const pushSoon = debounce(() => pushAll(), 2500);
 // ───────────────────────── editor ↔ documento
 function onChange(i, text) {
   const key = P[i].key, rec = S.cache.get(key); if (!rec) return;
+  const before = wc(rec);
   touch(rec, text);
+  if (!S.noHist) addHist(wc(rec) - before);
   for (const p of P) if (p !== P[i] && p.key === key) p.ed.replace(text, false);
   persistLocal(rec.key); pushSoon();
   if (S.settings.autohide && i === S.active) document.body.classList.add('writing');
@@ -409,8 +436,11 @@ function renderTree() {
   const special = (k, name, n, icon) => `<div class="grp special${g === k ? ' active' : ''}" data-key="${k}"><span class="ic">${icon}</span><span class="name">${name}</span><span class="cnt">${n}</span></div>`;
   rows.push(special('*all', 'Todas las hojas', S.cache.size, '▤'));
   rows.push(special('*recent', 'Últimos 7 días', [...S.cache.values()].filter(r => r.modified > Date.now() - 7 * 864e5).length, '◷'));
+  const dn = S.folders?.get(diaryLower());
+  rows.push(special(esc(diaryLower()), 'Diario', dn ? dn.files.length : 0, '✎'));
   rows.push('<div class="sep"></div>');
   const walk = (n, depth) => {
+    if (n.lower === diaryLower()) return;
     const kids = n.children.length, col = S.collapsed.has(n.lower);
     const goal = S.meta.goals[n.lower];
     const p = goal?.target ? Math.min(1, deepWords(n) / goal.target) : null;
@@ -449,7 +479,7 @@ function renderList() {
 }
 function renderPreview() {
   const rec = S.cache.get(S.current);
-  $('#preview').innerHTML = rec ? marked.parse(rec.text) : '';
+  $('#preview').innerHTML = rec ? marked.parse(stripC(rec.text)) : '';
 }
 
 // ───────────────────────── layout / ajustes visuales
@@ -477,7 +507,7 @@ function applySettings() {
   document.body.dataset.layout = st.layout;
   document.body.classList.toggle('focus', !!st.focus);
   document.body.classList.toggle('tw', !!st.typewriter);
-  P.forEach(p => p.ed.set({ focus: st.focus, typewriter: st.typewriter, lang: st.lang }));
+  P.forEach(p => p.ed.set({ focus: st.focus, typewriter: st.typewriter, lang: st.lang, smart: st.smart !== false }));
   document.body.classList.toggle('split', !!st.split);
   document.body.classList.toggle('linked', !!st.linkScroll);
 }
@@ -539,8 +569,27 @@ function uniquePath(dir, base, ext) {
   while (S.cache.has(p.toLowerCase()) || S.folders.has(p.toLowerCase())) p = `${dir}/${base} ${i++}${ext}`;
   return p;
 }
+async function newDiaryEntry() {
+  if (!S.backend) return;
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const day = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  const path = `${diaryPath()}/${day}.md`, key = path.toLowerCase();
+  S.settings.group = diaryLower(); saveSettings();
+  let rec = S.cache.get(key);
+  if (!rec) {
+    rec = { key, path, rev: null, text: `# ${day} ${hm}\n\n`, modified: Date.now(), dirty: true };
+    S.cache.set(key, rec); await saveRec(rec); render(); openDoc(key); pushSoon();
+    log('info', `Entrada de diario creada: ${day}`);
+  } else {
+    render(); openDoc(key);
+    const t = rec.text.replace(/\s*$/, '');
+    if (!t.endsWith(`## ${hm}`) && !t.endsWith(`# ${day} ${hm}`)) ed().replace(`${t}\n\n## ${hm}\n\n`, true);
+  }
+  const end = ed().view.state.doc.length; ed().select(end, end);
+}
 async function newSheet() {
   if (!S.backend) return;
+  if (S.settings.group === diaryLower()) return newDiaryEntry();
   let node = S.folders.get(S.settings.group) || S.tree;
   const path = uniquePath(node.path, 'Hoja ' + stamp(), '.md');
   const rec = { key: path.toLowerCase(), path, rev: null, text: '', modified: Date.now(), dirty: true };
@@ -734,8 +783,59 @@ async function showVersions(rec) {
   m.querySelector('[data-restore]').onclick = () => {
     if (chosen == null) return;
     if (S.current !== rec.key) openDoc(rec.key);
-    ed().replace(chosen, true); m.close(); toast('Versión restaurada (puedes deshacer con ⌘Z).');
+    S.noHist = true; ed().replace(chosen, true); S.noHist = false; m.close(); toast('Versión restaurada (puedes deshacer con ⌘Z).');
   };
+}
+function histChart() {
+  const days = []; const d = new Date(); d.setDate(d.getDate() - 13);
+  for (let i = 0; i < 14; i++) { days.push({ k: dayKey(d), lbl: d.toLocaleDateString('es-ES', { weekday: 'narrow' }), v: Math.max(0, HIST[dayKey(d)] || 0) }); d.setDate(d.getDate() + 1); }
+  const g = S.settings.dailyGoal, max = Math.max(g || 0, ...days.map(x => x.v), 1);
+  const bars = days.map(x => `<div class="hb${g && x.v >= g ? ' ok' : ''}" title="${x.k}: ${x.v} pal."><i style="height:${(x.v / max * 100).toFixed(0)}%"></i><span>${x.lbl}</span></div>`).join('');
+  return `<h4 class="hh">Escritura diaria <small>(este dispositivo)</small></h4>
+    <p class="hint">Hoy: ${Math.max(0, HIST[dayKey()] || 0).toLocaleString('es-ES')} palabras${g ? ` de ${g.toLocaleString('es-ES')}` : ''} · racha: ${streak()} días</p>
+    <div class="hist">${g ? `<div class="hgoal" style="bottom:calc(18px + (100% - 18px) * ${(g / max).toFixed(3)})"></div>` : ''}${bars}</div>`;
+}
+// ───────────────────────── navegador de títulos
+function outline(anchor) {
+  const rec = S.cache.get(S.current); if (!rec) return;
+  const starts = ed().lineStarts(), lines = rec.text.split('\n'), items = [];
+  let inCode = false;
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) inCode = !inCode;
+    const m = !inCode && l.match(/^(#{1,6})\s+(.+)/);
+    if (m) items.push({ label: '\u2003'.repeat(m[1].length - 1) + m[2].replace(/[*_`]/g, ''), run: () => { ed().select(starts[i], starts[i]); } });
+  });
+  if (!items.length) { toast('Esta hoja no tiene títulos (# …).'); return; }
+  menu(anchor || $('[data-act=outline]'), items);
+}
+// ───────────────────────── unir y dividir hojas
+function siblings(rec) { const node = S.folders.get(dirName(rec.key)); return node ? orderedFiles(node) : []; }
+async function mergeNext(rec) {
+  const sib = siblings(rec), next = sib[sib.indexOf(rec) + 1];
+  if (!next) { toast('No hay una hoja siguiente en este grupo.'); return; }
+  if (next.rev && !requireOnline()) return;
+  if (!await confirmDlg(`¿Unir «${esc(titleOf(rec))}» con «${esc(titleOf(next))}»?<br><small>La segunda hoja se elimina (recuperable en Dropbox).</small>`, 'Unir')) return;
+  try {
+    const text = rec.text.replace(/\s*$/, '') + '\n\n' + next.text.replace(/^\s*/, '');
+    touch(rec, text); await saveRec(rec); paneReplace(rec.key, text); pushSoon();
+    await removeSheet(next); log('info', `Unidas: ${baseName(rec.path)} + ${baseName(next.path)}`); toast('Hojas unidas.');
+  } catch (e) { handleError(e, 'Unir hojas'); }
+}
+async function splitAtCursor() {
+  const rec = S.cache.get(S.current); if (!rec) return;
+  const pos = ed().head(), head = rec.text.slice(0, pos).replace(/\s*$/, '') + '\n', tail = rec.text.slice(pos).replace(/^\s*/, '');
+  if (!tail.trim()) { toast('Coloca el cursor donde quieres cortar (debe quedar texto después).'); return; }
+  const first = tail.split('\n').find(l => l.trim()) || '';
+  const base = sanitize(first.replace(/^#{1,6}\s*/, '').replace(/[*_`~>\[\]]/g, '')) || 'Hoja ' + stamp();
+  const dir = dirName(rec.path), path = uniquePath(dir, base, extOf(rec.path));
+  const nrec = { key: path.toLowerCase(), path, rev: null, text: tail, modified: Date.now(), dirty: true };
+  S.noHist = true; ed().replace(head, true); S.noHist = false;
+  S.cache.set(nrec.key, nrec); await saveRec(nrec);
+  const names = siblings(rec).map(r => baseName(r.key)).filter(n => n !== baseName(nrec.key));
+  names.splice(names.indexOf(baseName(rec.key)) + 1, 0, baseName(nrec.key));
+  S.meta.order[dirName(rec.key)] = names; persistMeta();
+  render(); pushSoon(); log('info', `Dividida: ${baseName(rec.path)} → ${baseName(path)}`);
+  toast(`Hoja dividida: «${base}» va justo después.`);
 }
 function showStats() {
   const rec = S.cache.get(S.current); if (!rec) return;
@@ -749,7 +849,7 @@ function showStats() {
     ${row('Páginas (≈250 pal.)', Math.ceil(w / 250))}${row('Lectura', `${Math.max(1, Math.round(w / 230))} min`)}
     ${sel ? row('Selección', `${words(sel)} pal. · ${sel.length} car.`) : ''}
     ${node ? row(`Grupo «${esc(node.name)}»`, `${deepWords(node).toLocaleString('es-ES')} pal.`) : ''}
-  </table><div class="btns"><button data-x autofocus>Cerrar</button></div>`).querySelector('[data-x]').onclick = e => e.target.closest('.modal-wrap').close();
+  </table>${histChart()}<div class="btns"><button data-x autofocus>Cerrar</button></div>`).querySelector('[data-x]').onclick = e => e.target.closest('.modal-wrap').close();
 }
 
 // ───────────────────────── grupos
@@ -798,7 +898,7 @@ async function deleteGroup(node) {
 function compile(node, deepToo) {
   const sheets = deepToo ? deepFiles(node) : orderedFiles(node);
   const sep = { blank: '\n\n', stars: '\n\n* * *\n\n', rule: '\n\n---\n\n', page: '\n\n<div class="pb"></div>\n\n' }[S.settings.sep] || '\n\n';
-  return sheets.map(r => r.text.trim()).join(sep) + '\n';
+  return sheets.map(r => stripC(r.text).trim()).join(sep) + '\n';
 }
 const HTML_CSS = `body{font:12pt/1.55 "Iowan Old Style","New York",Georgia,serif;max-width:36em;margin:2cm auto;padding:0 1em;color:#111;text-align:justify;hyphens:auto}
 h1{font-size:1.6em;margin:2.2em 0 1em;text-align:center;break-before:page}h1:first-child{break-before:auto}h2{font-size:1.25em}
@@ -835,7 +935,7 @@ function exportDialog(node, singleRec) {
   f.onsubmit = e => {
     e.preventDefault();
     if (f.sep) { S.settings.sep = f.sep.value; saveSettings(); }
-    const md = singleRec ? singleRec.text : compile(node, f.deep.checked);
+    const md = singleRec ? stripC(singleRec.text) : compile(node, f.deep.checked);
     const html = marked.parse(md);
     const name = sanitize(title) || 'export';
     const fmt = f.fmt.value, dbx = f.dbx.checked;
@@ -933,7 +1033,10 @@ function settingsDialog(first = false) {
       <label>Ancho de línea <output>${st.measure}</output><input name="measure" type="range" min="24" max="60" step="1" value="${st.measure}"></label>
       <label>Interlineado <output>${st.lh}</output><input name="lh" type="range" min="1.2" max="2.2" step="0.05" value="${st.lh}"></label>
       <label class="chk"><input type="checkbox" name="autohide" ${st.autohide ? 'checked' : ''}> Ocultar la barra mientras escribo</label>
-      <label>Idioma corrector<select name="lang"><option value="es">Español</option><option value="de">Deutsch</option><option value="en">English</option></select></label>
+      <label class="chk"><input type="checkbox" name="smart" ${st.smart ? 'checked' : ''}> Tipografía automática (comillas según idioma, — y …)</label>
+      <label>Objetivo diario (palabras, 0 = sin objetivo)<input name="dailyGoal" type="number" inputmode="numeric" min="0" step="50" value="${st.dailyGoal || 0}"></label>
+      <label>Carpeta del diario<input name="diary" value="${esc(st.diary || 'Diario')}" autocapitalize="off" autocorrect="off"></label>
+      <label>Idioma (corrector y comillas)<select name="lang"><option value="es">Español</option><option value="de">Deutsch</option><option value="en">English</option></select></label>
     </fieldset>`}
     <div class="btns"><span class="ver">Folio __VERSION__</span><span class="sp"></span>${first ? '' : '<button type="button" data-x>Cerrar</button>'}<button class="primary">${first ? 'Empezar' : 'Guardar'}</button></div>
   </form>`, { cls: 'settings' });
@@ -968,6 +1071,10 @@ function settingsDialog(first = false) {
     st.mode = f.mode.value;
     if (f.lang) st.lang = f.lang.value;
     if (f.autoBackup) st.autoBackup = f.autoBackup.checked;
+    if (f.smart) st.smart = f.smart.checked;
+    if (f.dailyGoal) st.dailyGoal = Math.max(0, parseInt(f.dailyGoal.value, 10) || 0);
+    if (f.diary) st.diary = sanitize(f.diary.value) || 'Diario';
+    renderToday();
     if (f.autohide) st.autohide = f.autohide.checked;
     saveSettings(); applySettings(); m.close();
     if (st.mode === 'dropbox' && !hasToken()) { toast('Pulsa «Conectar con Dropbox».'); settingsDialog(first); return; }
@@ -1046,6 +1153,7 @@ function bindEvents() {
         '-',
         { label: 'Renombrar archivo…', run: () => renameSheet(rec) },
         { label: 'Mover a grupo…', run: async () => { const t = await pickFolder('Mover hoja a'); if (t) moveSheet(rec, `${t.path}/${baseName(rec.path)}`); } },
+        { label: 'Unir con la siguiente', run: () => mergeNext(rec) },
         { label: 'Objetivo…', run: () => setGoal(key, false) },
         { label: 'Versiones…', run: () => showVersions(rec) },
         { label: 'Exportar…', run: () => exportDialog(null, rec) },
@@ -1074,6 +1182,8 @@ function bindEvents() {
       case 'scrim': setLayout('editor'); break;
       case 'focus': toggle('focus'); break;
       case 'split': toggleSplit(); break;
+      case 'outline': outline(actEl); break;
+      case 'today': showStats(); break;
       case 'link-scroll': S.settings.linkScroll = !S.settings.linkScroll; saveSettings(); applySettings(); toast(`Desplazamiento enlazado: ${S.settings.linkScroll ? 'sí' : 'no'}`, 1500); break;
       case 'theme': { const dark = document.documentElement.dataset.theme === 'dark'; S.settings.theme = dark ? 'light' : 'dark'; saveSettings(); applySettings(); break; }
       case 'reveal': document.body.classList.remove('writing'); break;
@@ -1082,6 +1192,10 @@ function bindEvents() {
       case 'stats': showStats(); break;
       case 'doc-menu': if (!rec) return; menu(actEl, [
         { label: 'Buscar y reemplazar', hint: '⌘F', run: () => ed().find() },
+        { label: 'Ir a título…', hint: '⇧⌘O', run: () => outline() },
+        { label: 'Insertar comentario', hint: '⇧⌘K', run: () => ed().comment() },
+        { label: 'Dividir hoja en el cursor', run: splitAtCursor },
+        { label: 'Unir con la siguiente', run: () => mergeNext(rec) },
         { label: 'Estadísticas', run: showStats },
         { label: 'Objetivo…', run: () => setGoal(rec.key, false) },
         { label: 'Versiones…', run: () => showVersions(rec) },
@@ -1103,7 +1217,7 @@ function bindEvents() {
       'n': () => sh ? newGroup() : newSheet(), 'o': quickSearch, 'k': quickSearch, 's': sync, ',': settingsDialog,
       'e': () => sh && exportDialog(), 'i': () => sh && showStats(),
     };
-    const shiftMap = { 'f': () => toggle('focus'), 't': () => toggle('typewriter'), 'p': togglePreview, 'd': toggleSplit, 'l': () => document.querySelector('[data-act=theme]').click() };
+    const shiftMap = { 'j': newDiaryEntry, 'k': () => S.current && ed().comment(), 'o': () => outline(), 'f': () => toggle('focus'), 't': () => toggle('typewriter'), 'p': togglePreview, 'd': toggleSplit, 'l': () => document.querySelector('[data-act=theme]').click() };
     if (k === '\\') { e.preventDefault(); toggleSplit(); return; }
     const fn = sh && shiftMap[k] ? shiftMap[k] : map[k];
     if (fn) { e.preventDefault(); e.stopPropagation(); fn(); }
@@ -1186,7 +1300,7 @@ async function start() {
   const sp = JSON.parse(localStorage.getItem('folio.panes') || 'null') || { keys: [localStorage.getItem('folio.current')], active: 0 };
   [0, 1].forEach(i => { const k = sp.keys?.[i]; if (k && S.cache.has(k)) { S.active = i; openDoc(k); } });
   S.active = S.settings.split ? Math.min(1, sp.active || 0) : 0; setActiveClasses();
-  syncHasDoc(); renderPaneHeads(); updateDocStats();
+  syncHasDoc(); renderPaneHeads(); updateDocStats(); renderToday();
   if (!S.settings.mode) { settingsDialog(true); return; }
   await switchScope();
 }

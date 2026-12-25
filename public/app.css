@@ -207,3 +207,17 @@ body.split .sheet.open:not(.active){background:var(--inactive)}
 .log td{padding:5px 8px;border-bottom:1px solid var(--border);vertical-align:top}
 .log td:first-child{white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
 .lg-warn td+td{color:var(--accent)} .lg-error td+td{color:var(--danger)}
+
+/* entrega 2 */
+.ed-host .cm-comment{color:var(--comment);background:rgba(127,176,216,.13);border-radius:3px;font-style:italic}
+#today{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;padding:4px 8px}
+#today[hidden]{display:none}
+.menu{max-height:70vh;overflow:auto}
+.hh{margin:16px 0 4px;font-size:14px} .hh small{color:var(--muted);font-weight:400}
+.hist{position:relative;display:flex;align-items:flex-end;gap:4px;height:110px;padding-bottom:18px;margin-top:16px}
+.hb{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative}
+.hb i{display:block;width:100%;background:var(--border);border-radius:3px 3px 0 0;min-height:2px}
+.hb.ok i{background:var(--accent)}
+.hb span{position:absolute;bottom:-17px;font-size:10.5px;color:var(--muted)}
+.hgoal{position:absolute;left:0;right:0;border-top:1px dashed var(--accent);opacity:.7}
+.grp.special[data-key$="/diario"] .ic{color:var(--accent)}
