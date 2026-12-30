@@ -147,6 +147,7 @@ export function createEditor(parent, { onChange, onSelection }) {
     text: () => view.state.doc.toString(),
     // reemplazo externo (versión remota / restauración); emit=false no marca la hoja como modificada
     replace(text, emit = true) {
+      if (text === view.state.doc.toString()) return;
       const head = Math.min(view.state.selection.main.head, text.length);
       silent = !emit;
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: head } });

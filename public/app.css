@@ -18,12 +18,12 @@ button{background:none;border:0;padding:6px 9px;border-radius:7px;cursor:pointer
 button:active{background:var(--pane2)}
 button:disabled{opacity:.35}
 
-#app{display:grid;height:var(--vh);grid-template-columns:var(--libw) var(--listw) 1fr;
+#app{display:grid;height:var(--vh);grid-template-rows:minmax(0,1fr);grid-template-columns:var(--libw) var(--listw) 1fr;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 body[data-layout=list] #app{grid-template-columns:0 var(--listw) 1fr}
 body[data-layout=editor] #app{grid-template-columns:0 0 1fr}
 #lib{grid-column:1;grid-row:1} #sheets{grid-column:2;grid-row:1} #ed{grid-column:3;grid-row:1}
-.pane{position:relative;display:flex;flex-direction:column;min-width:0;overflow:hidden;border-right:1px solid var(--border)}
+.pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border-right:1px solid var(--border)}
 #lib{background:var(--pane2)} #sheets{background:var(--pane)}
 body[data-layout=list] #lib, body[data-layout=editor] #lib, body[data-layout=editor] #sheets{visibility:hidden;border:0}
 #scrim{display:none}
@@ -77,7 +77,7 @@ body.resizing #app{transition:none}
 .ring circle+circle{stroke:var(--accent)} .ring.done circle+circle{stroke:var(--ok)}
 
 /* editor */
-#ed{position:relative;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
+#ed{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
 #edbar{color:var(--muted);transition:opacity .3s}
 #edbar .title{color:var(--fg);font-weight:500;opacity:.75}
 #stats{font-size:12.5px;padding:4px 8px;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap}

@@ -78,7 +78,7 @@ export class Dropbox {
     for (let attempt = 0; attempt < 5; attempt++) {
       const headers = { ...(init.headers || {}), Authorization: 'Bearer ' + await this.token() };
       let r;
-      try { r = await fetch(url, { ...init, headers }); }
+      try { r = await fetch(url, { ...init, headers, signal: AbortSignal.timeout?.(60000) }); }
       catch (e) { if (attempt < 2) { await sleep(800 * (attempt + 1)); continue; } throw e; }
       if (r.ok) return r;
       if (r.status === 401 && attempt === 0) { this.expire(); continue; }

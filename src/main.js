@@ -65,7 +65,7 @@ const S = {
   settings: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('folio.settings') || '{}') },
   backend: null, cache: new Map(), folderEntries: [], folders: new Map(), tree: null,
   meta: { order: {}, goals: {} }, metaRev: null, metaDirty: false,
-  active: 0, syncing: false, pushing: new Set(), repush: new Set(), collapsed: new Set(JSON.parse(localStorage.getItem('folio.collapsed') || '[]')),
+  active: 0, collapsed: new Set(JSON.parse(localStorage.getItem('folio.collapsed') || '[]')),
   preview: false, status: '',
 };
 const saveSettings = () => localStorage.setItem('folio.settings', JSON.stringify(S.settings));
@@ -224,11 +224,12 @@ async function pool(items, n, fn) {
 }
 const conflictPath = p => `${dirName(p)}/${stripExt(baseName(p))} (conflicto ${stamp()})${extOf(p)}`;
 
-async function sync() {
+let syncQueued = null;
+function sync() { return syncQueued ||= locked(() => { syncQueued = null; return syncNow(); }); }
+async function syncNow() {
   if (!S.backend) return;
-  if (S.syncing) { S.resync = true; return; }
   if (!navigator.onLine) { setStatus('offline'); return; }
-  S.syncing = true; setStatus('sync');
+  setStatus('sync');
   const t0 = Date.now(); let nDown = 0, nDel = 0;
   try {
     persistLocal.flush();
@@ -262,9 +263,10 @@ async function sync() {
       const loc = S.cache.get(e.lower);
       if (loc?.dirty && !loc.rev) { await keepBoth(loc, e); return; }
       const r = await S.backend.read(e.path);
-      const rec = { key: e.lower, path: e.path, rev: e.rev, text: r.text, modified: Date.parse(e.modified) || Date.now(), dirty: false };
-      S.cache.set(rec.key, rec); await saveRec(rec);
-      paneReplace(rec.key, rec.text); nDown++;
+      const cur = S.cache.get(e.lower); // puede haberse editado durante la descarga
+      if (cur?.dirty) { if (cur.rev !== (r.rev || e.rev)) await keepBoth(cur, e); return; }
+      const rec = Object.assign(cur || {}, { key: e.lower, path: e.path, rev: r.rev || e.rev, text: r.text, modified: Date.parse(e.modified) || Date.now(), dirty: false, _w: undefined, _f: undefined });
+      S.cache.set(rec.key, rec); paneReplace(rec.key, rec.text); await saveRec(rec); nDown++;
     });
     for (const [k, loc] of [...S.cache]) {
       if (remote.has(k)) continue;
@@ -272,59 +274,62 @@ async function sync() {
       else if (loc.rev && loc.dirty) { loc.rev = null; } // borrado en remoto pero editado aquí → se vuelve a crear
     }
     const nUp = [...S.cache.values()].filter(r => r.dirty).length;
-    await pushAll();
+    await pushAllNow();
     if (S.metaDirty) saveMetaRemote();
     setStatus('ok');
     log('info', `Sincronizado en ${Date.now() - t0} ms · ${remote.size} hojas · ↓${nDown} ↑${nUp}${nDel ? ` · ✕${nDel}` : ''}`);
     maybeAutoBackup(entries);
     startLongpoll();
   } catch (e) { handleError(e, 'Sincronización'); }
-  finally {
-    S.syncing = false; render();
-    if (S.resync) { S.resync = false; setTimeout(sync, 300); }
-  }
+  finally { render(); }
 }
 
 // Conflicto: la versión local se guarda como copia y la remota pasa a ser la oficial.
 async function keepBoth(loc, remoteEntry) {
-  const m = await S.backend.write(conflictPath(loc.path), loc.text, null, { autorename: true });
-  const copy = { key: m.lower || m.path.toLowerCase(), path: m.path, rev: m.rev, text: loc.text, modified: Date.now(), dirty: false };
-  S.cache.set(copy.key, copy); await saveRec(copy);
   const r = await S.backend.read(remoteEntry.path);
-  Object.assign(loc, { path: remoteEntry.path, rev: remoteEntry.rev || r.rev, dirty: false, modified: Date.parse(remoteEntry.modified) || Date.now() });
-  touch(loc, r.text); loc.dirty = false; await saveRec(loc);
+  const rev = r.rev || remoteEntry.rev;
+  if (r.text === loc.text) { loc.rev = rev; loc.dirty = false; await saveRec(loc); return; } // mismo contenido: no hay conflicto
+  let saved = loc.text;
+  let m = await S.backend.write(conflictPath(loc.path), saved, null, { autorename: true });
+  while (loc.text !== saved) { saved = loc.text; m = await S.backend.write(m.path, saved, m.rev); } // se siguió escribiendo
+  const copy = { key: m.lower || m.path.toLowerCase(), path: m.path, rev: m.rev, text: saved, modified: Date.now(), dirty: false };
+  touch(loc, r.text);
+  Object.assign(loc, { path: remoteEntry.path, rev, dirty: false, modified: Date.parse(remoteEntry.modified) || Date.now() });
   paneReplace(loc.key, loc.text);
+  S.cache.set(copy.key, copy); await saveRec(copy); await saveRec(loc);
   log('warn', `Conflicto en ${baseName(loc.path)} → copia ${baseName(copy.path)}`);
   toast(`Conflicto en «${baseName(loc.path)}»: tu versión se guardó como copia. Toca aquí para comparar.`, 10000, () => compareConflict(copy));
 }
 
-async function push(key) {
+// Subidas y sincronizaciones van en una sola cola: si se solapan, la sincronización
+// compara un listado antiguo con la revisión nueva y genera conflictos falsos.
+let queue = Promise.resolve();
+function locked(fn) { const r = queue.then(fn); queue = r.catch(() => {}); return r; }
+function push(key) { return locked(() => pushNow(key)); }
+function pushAll() { return locked(pushAllNow); }
+
+async function pushNow(key, retry = true) {
   const rec = S.cache.get(key);
   if (!rec || !rec.dirty || !S.backend || !navigator.onLine) return;
-  if (S.pushing.has(key)) { S.repush.add(key); return; }
-  S.pushing.add(key); setStatus('saving');
+  setStatus('saving');
   const text = rec.text;
   try {
     const m = await S.backend.write(rec.path, text, rec.rev);
-    const cur = S.cache.get(key);
-    if (cur) { cur.rev = m.rev; if (cur.text === text) cur.dirty = false; await saveRec(cur); }
+    rec.rev = m.rev; if (rec.text === text) rec.dirty = false; await saveRec(rec);
     log('info', `Subida: ${baseName(rec.path)}`);
     setStatus('ok');
   } catch (e) {
     if (e instanceof ConflictError) {
       try {
-        const remoteMeta = await S.backend.read(rec.path).catch(err => { if (err.notFound) return null; throw err; });
-        if (!remoteMeta) { rec.rev = null; S.repush.add(key); }
-        else await keepBoth(rec, { path: rec.path, rev: remoteMeta.rev, modified: remoteMeta.modified });
+        const remote = await S.backend.read(rec.path).catch(err => { if (err.notFound) return null; throw err; });
+        if (!remote) { rec.rev = null; if (retry) await pushNow(key, false); }
+        else if (remote.text === text) { rec.rev = remote.rev; rec.dirty = rec.text !== text; await saveRec(rec); setStatus('ok'); }
+        else await keepBoth(rec, { path: rec.path, rev: remote.rev, modified: remote.modified });
       } catch (e2) { handleError(e2, 'Conflicto'); }
     } else handleError(e);
-  } finally {
-    S.pushing.delete(key);
-    if (S.repush.delete(key)) push(key);
-    renderListSoon();
-  }
+  } finally { renderListSoon(); }
 }
-async function pushAll() { for (const r of [...S.cache.values()].filter(r => r.dirty)) await push(r.key); }
+async function pushAllNow() { for (const r of [...S.cache.values()].filter(r => r.dirty)) await pushNow(r.key); }
 
 const persistLocal = debounce(async key => { const r = S.cache.get(key); if (r) await saveRec(r); }, 400);
 const pushSoon = debounce(() => pushAll(), 2500);
